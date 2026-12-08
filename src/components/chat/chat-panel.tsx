@@ -45,6 +45,99 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
   });
 }
 
+const TABLE_ROW = /^\s*\|.*\|\s*$/;
+const TABLE_DIVIDER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+
+function splitTableRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((cell) => cell.trim());
+}
+
+/**
+ * Block-level pass over a model reply: pipe tables become real tables and
+ * "- item" lines become bullets. Everything else goes through the inline
+ * renderer and keeps its line breaks (the bubble uses whitespace-pre-wrap).
+ */
+function renderMarkdown(text: string): React.ReactNode[] {
+  const lines = text.split("\n");
+  const blocks: React.ReactNode[] = [];
+  let prose: string[] = [];
+
+  const flushProse = () => {
+    if (prose.length === 0) return;
+    const body = prose
+      .join("\n")
+      .replace(/^(\s*)[-*]\s+/gm, "$1• ");
+    blocks.push(
+      <React.Fragment key={blocks.length}>
+        {renderInlineMarkdown(body)}
+      </React.Fragment>
+    );
+    prose = [];
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const isTableStart =
+      TABLE_ROW.test(lines[i]) &&
+      i + 1 < lines.length &&
+      TABLE_DIVIDER.test(lines[i + 1]);
+
+    if (!isTableStart) {
+      prose.push(lines[i]);
+      continue;
+    }
+
+    // Drop a single blank line before the table so spacing stays even.
+    if (prose.length > 0 && prose[prose.length - 1].trim() === "") prose.pop();
+    flushProse();
+
+    const header = splitTableRow(lines[i]);
+    const rows: string[][] = [];
+    i += 2;
+    while (i < lines.length && TABLE_ROW.test(lines[i])) {
+      rows.push(splitTableRow(lines[i]));
+      i += 1;
+    }
+    i -= 1;
+
+    blocks.push(
+      <div
+        key={blocks.length}
+        className="my-2 overflow-x-auto whitespace-normal rounded-md border bg-background"
+      >
+        <table className="w-full text-left text-sm">
+          <thead className="border-b bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground">
+            <tr>
+              {header.map((cell, c) => (
+                <th key={c} className="px-3 py-1.5 font-medium">
+                  {renderInlineMarkdown(cell)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, r) => (
+              <tr key={r} className="border-b last:border-0">
+                {header.map((_, c) => (
+                  <td key={c} className="px-3 py-1.5 tabular-nums">
+                    {renderInlineMarkdown(row[c] ?? "")}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+  flushProse();
+  return blocks;
+}
+
 export function ChatPanel() {
   const {
     messages,
@@ -153,7 +246,7 @@ export function ChatPanel() {
                   >
                     {message.role === "user"
                       ? message.content
-                      : renderInlineMarkdown(message.content)}
+                      : renderMarkdown(message.content)}
                   </div>
                 ) : null}
               </div>
